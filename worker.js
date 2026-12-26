@@ -930,9 +930,8 @@ const site = {
     if (pathname === "/api/subscribe") {
       const res = (await allowed(env.SIGNUP_LIMIT, clientKey(request))) ? await subscribe(request, env) : json({ error: "Too many tries. Wait a minute and try again." }, 429);
       if (res.ok) {
-        track("signup");
         const { from } = await res.clone().json().catch(() => ({}));
-        if (from) track(`signup_${from}`);
+        track(from ? ["signup", `signup_${from}`] : "signup"); // one save for both, so neither count is lost
       }
       // A form sent without JavaScript gets a page back, not JSON.
       if (isForm(request)) {
