@@ -6,9 +6,9 @@
 const API = "https://api.github.com";
 
 // Words that show up again and again in malware repos that pretend to be free tools.
-// Written so everyday phrases ("cheat sheet", "never share your seed phrase") don't count.
+// Written so everyday phrases ("cheat sheet", "never share your seed phrase", "the screen is cracked") don't count.
 const SCAM_WORDS = [
-  /\bcrack\s+(version|download|for|full)\b/i, /\bcracked\b(?!\s+(passwords?|hash(es)?))/i, /\bkeygen\b/i,
+  /\bcrack\s+(version|download|for|full)\b/i, /(?<!\b(screen|display|glass|lens|case|windshield)\s+(is|was|got)\s+)\bcracked\b(?!\s+(passwords?|hash(es)?))/i, /\bkeygen\b/i,
   /\bfree\s+robux\b/i, /\b(roblox|script)\s+executor\b/i,
   /\bcheat\s*(engine|menu|codes?)\b/i, /\b[Cc]heats?\s+(for|in)\s+[A-Z0-9]/, /\b(free|undetected|working)\s+cheats?\b/i, /\bmod\s+menu\b/i,
   /\bunlocked?\s+(premium|pro|full)\b/i,

@@ -325,6 +325,15 @@ for (const words of [
 // The real thing is still caught, and the warning quotes it.
 const cracked = repoWith({ readme: "\nDownload the cracked version here, works 100%." });
 assert(cracked.flags[0]?.label === "Scam-style wording" && /cracked version/.test(cracked.flags[0].note), JSON.stringify(cracked.flags));
+// A broken object is not pirated software. First line: ollama/ollama release notes, Dec 2026, wrongly marked Dangerous.
+for (const body of ["ollama run d3.1-nano 'The order arrived yesterday, but the screen is cracked. Please refund the purchase.'", "The case got cracked in shipping."]) {
+  const r = repoWith({ releases: [{ assets: [], body }] });
+  assert(!r.flags.length && r.level === "trusted", "false alarm on: " + body);
+}
+// Only broken objects are let through. The same words about software still count.
+for (const words of ["Photoshop 2024 is cracked and ready to install.", "The app was cracked by our team.", "All plugins are cracked.", "Screen Recorder Pro is cracked.", "Get the cracked apk here."]) {
+  assert(repoWith({ readme: "\n" + words }).level === "dangerous", "missed: " + words);
+}
 assert(repoWith({ readme: "\nGet free premium unlocked now!" }).flags.length === 1, "free premium unlocked");
 const lockedZip = repoWith({ readme: "\nExtract the zip, pass: 1234" });
 assert(lockedZip.flags[0]?.label === "Password-protected download" && /pass: 1234/.test(lockedZip.flags[0].note), JSON.stringify(lockedZip.flags));
