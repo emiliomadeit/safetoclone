@@ -35,18 +35,21 @@ export function sourceOf(request) {
 // Past SAMPLE_FROM events in a day an event is only counted by chance, and counts for what it stands for (about 1 in 10 counts
 // for 10), so the totals stay about right while writes grow slowly (roughly 800 even at 10,000 events). Signups are always counted.
 const SAMPLE_FROM = 150;
+// `event` is one name, or a list of names for one thing that happened (a signup and its box). A list is saved in one go:
+// counted one by one, the second save would overwrite the first.
 export async function count(env, request, event, source = "", random = Math.random) {
-  if (!env?.INSTAGRAM || !EVENTS.includes(event)) return;
-  if (!AGENT_EVENTS.includes(event) && BOT.test(request.headers.get("User-Agent") || "")) return;
+  const events = [].concat(event);
+  if (!env?.INSTAGRAM || !events.every((e) => EVENTS.includes(e))) return;
+  if (!AGENT_EVENTS.includes(events[0]) && BOT.test(request.headers.get("User-Agent") || "")) return;
   const key = `stats:${day()}`;
   const s = (await env.INSTAGRAM.get(key, "json")) || { events: {}, sources: {} };
   const total = Object.values(s.events).reduce((a, b) => a + b, 0);
   let weight = 1;
-  if (total > SAMPLE_FROM && !event.startsWith("signup")) {
+  if (total > SAMPLE_FROM && !events[0].startsWith("signup")) {
     if (random() >= SAMPLE_FROM / total) return;
     weight = Math.round(total / SAMPLE_FROM);
   }
-  s.events[event] = (s.events[event] || 0) + weight;
+  for (const e of events) s.events[e] = (s.events[e] || 0) + weight;
   if (source && Object.keys(s.sources).length < 200) s.sources[source] = (s.sources[source] || 0) + weight;
   await env.INSTAGRAM.put(key, JSON.stringify(s), { expirationTtl: 400 * 86400 });
 }

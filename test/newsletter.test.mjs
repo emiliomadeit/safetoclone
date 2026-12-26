@@ -433,6 +433,22 @@ assert.deepEqual(JSON.parse(e6.INSTAGRAM.store[today()]).events, { signup: 1, si
 await worker.fetch(new Request("https://safetoclone.com/api/subscribe", { method: "POST", body: JSON.stringify({ email: "b@example.com", from: "result" }) }), e6);
 await settle();
 assert.deepEqual(JSON.parse(e6.INSTAGRAM.store[today()]).events, { signup: 2, signup_repo: 1, signup_result: 1 });
+// The real store takes a moment to answer. Both counts of one signup must survive that: saved separately, the second
+// would overwrite the first and lose the total.
+{
+  const slow = env();
+  const { get, put } = slow.INSTAGRAM;
+  let writes = 0;
+  slow.INSTAGRAM.get = async (...a) => { await new Promise((r) => setTimeout(r, 5)); return get(...a); };
+  slow.INSTAGRAM.put = async (...a) => { writes++; await new Promise((r) => setTimeout(r, 5)); return put(...a); };
+  for (const from of ["home", "repo"]) {
+    const jobs = [];
+    await worker.fetch(new Request("https://safetoclone.com/api/subscribe", { method: "POST", body: JSON.stringify({ email: `${from}@example.com`, from }) }), slow, { waitUntil: (p) => jobs.push(p) });
+    await Promise.all(jobs);
+  }
+  assert.deepEqual(JSON.parse(slow.INSTAGRAM.store[today()]).events, { signup: 2, signup_home: 1, signup_repo: 1 });
+  assert.equal(writes, 2); // one save per signup
+}
 // An unknown or missing box still counts as a signup, never as a made-up event name.
 await worker.fetch(new Request("https://safetoclone.com/api/subscribe", { method: "POST", body: JSON.stringify({ email: "c@example.com", from: "<x>" }) }), e6);
 await settle();
