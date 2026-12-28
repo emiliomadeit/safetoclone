@@ -199,6 +199,40 @@ globalThis.fetch = async (u, ...rest) => (String(u).includes("resend.com") ? new
 assert.equal((await watchPost({ email: "erin@example.com", repo: "torvalds/linux" })).status, 502, "a failed email is an error, not a success");
 assert.equal(statsToday().watch_request, asked);
 globalThis.fetch = realFetch2;
+
+// The confirmation email didn't go out: the same person can ask again right away and gets a working link.
+const mails = resendCalls.length;
+w = await watchPost({ email: "erin@example.com", repo: "git/git" });
+assert.deepEqual(await w.json(), { ok: true, sent: true }, "a failed email doesn't use up the day");
+assert.equal(resendCalls.length, mails + 1);
+assert.equal(statsToday().watch_request, asked + 1);
+assert.equal(pending().filter((x) => x.email === "erin@example.com").length, 1, "still one request per address");
+await send(`/watch/confirm?t=${linkIn(resendCalls.at(-1))}`, { method: "POST", headers: { "User-Agent": "Mozilla/5.0" } });
+assert.deepEqual(confirmed().filter((x) => x.email === "erin@example.com").map((x) => x.repo), ["torvalds/linux", "git/git"], "the repo from the failed try is kept");
+// Once it did go out, asking again sends nothing more.
+assert.deepEqual(await (await watchPost({ email: "erin@example.com", repo: "git/git" })).json(), { ok: true, sent: false });
+assert.equal(resendCalls.length, mails + 1, "no second email after one that went out");
+// Email down all day (an answer of 500, or no answer at all): 3 tries per address, then an honest "tomorrow", with nothing sent or written.
+let tries = 0;
+globalThis.fetch = async (u, ...rest) => {
+  if (!String(u).includes("resend.com")) return realFetch2(u, ...rest);
+  if (++tries % 2) return new Response("{}", { status: 500 });
+  throw new Error("no answer");
+};
+for (let i = 0; i < 3; i++) assert.equal((await watchPost({ email: "finn@example.com", repo: "git/git" })).status, 502);
+const afterThree = JSON.stringify([...store]);
+w = await watchPost({ email: "finn@example.com", repo: "git/git" });
+assert.equal(w.status, 502);
+assert.match((await w.json()).error, /tomorrow/);
+assert.equal(tries, 3, "the fourth try sends nothing");
+assert.equal(JSON.stringify([...store]), afterThree, "and writes nothing");
+// On a day that's already full, someone whose email failed still gets their retry.
+globalThis.fetch = async (u, ...rest) => (String(u).includes("resend.com") ? new Response("{}", { status: 500 }) : realFetch2(u, ...rest));
+assert.equal((await watchPost({ email: "gus@example.com", repo: "git/git" })).status, 502);
+globalThis.fetch = realFetch2;
+store.set(`watchpend:${today}`, JSON.stringify([...pending(), ...Array.from({ length: 20 }, (_, i) => ({ email: `u${i}@example.com`, repos: ["o/r"], th: "x", at: "x" }))]));
+assert.deepEqual(await (await watchPost({ email: "gus@example.com", repo: "git/git" })).json(), { ok: true, sent: true });
+globalThis.fetch = realFetch2;
 assert.equal((await send("/api/watch", { method: "GET" })).status, 405, "POST only");
 
 // The public stats never show the list.
