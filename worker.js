@@ -50,12 +50,14 @@ async function subscribe(request, env) {
 //  - Asking: the address waits in ONE record per day ("watchpend:YYYY-MM-DD", kept 3 days, then gone). One confirmation email
 //    per address per day, however many repos it asks about, and at most WATCH_PENDING_MAX emails a day (Resend's allowance is
 //    shared with the newsletter and the warning emails to Emile; raise the ceiling once the plan's limit is known).
+//    If that email couldn't be sent, "watchfail:<hash>" (kept 1 day) says so and the person can ask again:
+//    WATCH_TRIES tries a day at most, so a day when no email goes out can't use up the writes below.
 //  - Confirming: opening the link only shows a button (mail scanners open links); the POST adds the address to "watch:YYYY-MM-DD"
 //    with confirmed: true. Only the SHA-256 of the token is stored. Confirming twice is harmless and writes nothing new.
 // Writes a day: at most WATCH_PENDING_MAX asks plus as many confirmations, well under the free plan's 1,000 (the newsletter's
 // send-lock and Instagram's token live in the same store). Read the list in Cloudflare > Workers KV > safetoclone-instagram.
 // shortcut: two sign-ups in the same instant can overwrite each other (same as stats.js), upgrade if volume ever makes that matter.
-const WATCH_PENDING_MAX = 20, WATCH_PER_EMAIL = 20, WATCH_LINK_DAYS = 2;
+const WATCH_PENDING_MAX = 20, WATCH_PER_EMAIL = 20, WATCH_LINK_DAYS = 2, WATCH_TRIES = 3;
 const today = () => new Date().toISOString().slice(0, 10);
 const tokenBytes = () => [...crypto.getRandomValues(new Uint8Array(24))].map((b) => b.toString(16).padStart(2, "0")).join("");
 async function watch(request, env) {
@@ -67,11 +69,13 @@ async function watch(request, env) {
   if (!repo) return json({ error: "That isn't a GitHub repo we can watch." }, 400);
   if (!env.INSTAGRAM || !env.RESEND_API_KEY) return json({ error: "Alert sign-up isn't connected yet." }, 503);
   const key = `watchpend:${today()}`;
-  let token = null;
+  let token = null, th = null;
   try {
     const list = (await env.INSTAGRAM.get(key, "json")) || [];
     const mine = list.find((x) => x.email === email);
-    if (mine) {
+    const failed = mine && (await env.INSTAGRAM.get(`watchfail:${mine.th}`)); // today's email to them never went out
+    if (failed && (mine.tries || 1) >= WATCH_TRIES) return json({ error: "We couldn't send your confirmation email today. Please try again tomorrow." }, 502);
+    if (mine && !failed) {
       // Already asked today: no second email to this address. A new repo is added to the same request.
       if (!mine.repos.includes(repo)) {
         if (mine.repos.length >= WATCH_PER_EMAIL) return json({ error: "That's a lot of repos for one day. Try again tomorrow." }, 429);
@@ -80,9 +84,13 @@ async function watch(request, env) {
       }
       return json({ ok: true, sent: false });
     }
-    if (list.length >= WATCH_PENDING_MAX) return json({ error: "We've had a lot of sign-ups today. Please try again tomorrow." }, 503);
+    if (!mine && list.length >= WATCH_PENDING_MAX) return json({ error: "We've had a lot of sign-ups today. Please try again tomorrow." }, 503);
     token = `${today()}.${tokenBytes()}`;
-    list.push({ email, repos: [repo], th: await sha256(token), at: new Date().toISOString() });
+    th = await sha256(token);
+    if (mine) {
+      if (!mine.repos.includes(repo) && mine.repos.length < WATCH_PER_EMAIL) mine.repos.push(repo);
+      Object.assign(mine, { th, tries: (mine.tries || 1) + 1 });
+    } else list.push({ email, repos: [repo], th, at: new Date().toISOString() });
     await env.INSTAGRAM.put(key, JSON.stringify(list), { expirationTtl: 3 * 86400 });
   } catch { return json({ error: "Couldn't save your email. Try again later." }, 502); }
   const link = `${SITE}/watch/confirm?t=${token}`;
@@ -91,7 +99,11 @@ async function watch(request, env) {
     text: `Someone (hopefully you) entered this email address on safetoclone.com to hear when SafeToClone's grade alerts launch.\n\nTo confirm, open this link and press the button:\n${link}\n\nThe link works for ${WATCH_LINK_DAYS} days. If this wasn't you, ignore this email: nothing is saved, and you won't hear from us.\n\nSafeToClone, safetoclone.com`,
     html: `<p>Someone (hopefully you) entered this email address on safetoclone.com to hear when SafeToClone's grade alerts launch.</p><p>To confirm, <a href="${link}">open this link</a> and press the button.</p><p>The link works for ${WATCH_LINK_DAYS} days. If this wasn't you, ignore this email: nothing is saved, and you won't hear from us.</p><p>SafeToClone, <a href="${SITE}">safetoclone.com</a></p>`,
   }).catch(() => null);
-  if (!sent?.ok) return json({ error: "Couldn't send the confirmation email. Try again later." }, 502);
+  if (!sent?.ok) {
+    // Its own key, not a change to the day's record: KV takes one write a second per key, and someone else may have just signed up.
+    await env.INSTAGRAM.put(`watchfail:${th}`, "1", { expirationTtl: 86400 }).catch(() => {});
+    return json({ error: "Couldn't send the confirmation email. Try again later." }, 502);
+  }
   return json({ ok: true, sent: true });
 }
 
